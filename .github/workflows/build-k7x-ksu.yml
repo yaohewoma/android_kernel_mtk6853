@@ -1,0 +1,106 @@
+name: Build OPPO K7x Kernel (MT6853 / 4.14.186+) with in-tree KernelSU
+
+# 部署方法：把本文件放到你 fork 的 android_kernel_mtk6853 仓库的
+# .github/workflows/ 目录，然后 Actions -> 手动触发 workflow_dispatch。
+#
+# 与原仓库 makefile.yml 的关键差异：
+#   1. 删除了 `curl setup.sh | bash -s v0.9.5` 这一步 —— 那会把树内自带的
+#      KernelSU 1.0.x (KSU_GIT_VERSION=1014 / 11214) 降级覆盖成 v0.9.5。
+#      本仓库 defconfig 已经 CONFIG_KSU=y，直接用树内版本即可。
+#   2. 编译后新增 KSU 亮灯校验：用 strings 在 Image.gz 里找 KernelSU 特征串，
+#      并在日志里打印 KSU_VERSION，便于确认 KSU 真的编进去了。
+#   3. AnyKernel3 保留 do.devicecheck=0 / block=auto（K7x 通用）。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ k7x-ksu-build ]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo -E apt-get -y -qq install git make bc bison ccache openssl dos2unix zip kmod cpio flex libelf-dev curl libssl-dev libtfm-dev wget device-tree-compiler ca-certificates python3 binutils binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
+
+      - name: Download GCC (AOSP 4.9)
+        run: |
+          mkdir -p $GITHUB_WORKSPACE/kernel_workspace/gcc64 $GITHUB_WORKSPACE/kernel_workspace/gcc32
+          cd $GITHUB_WORKSPACE/kernel_workspace
+          wget -O gcc-aarch64.tar.gz https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz
+          tar -C gcc64/ -zxvf gcc-aarch64.tar.gz
+          wget -O gcc-arm.tar.gz https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz
+          tar -C gcc32/ -zxvf gcc-arm.tar.gz
+
+      - name: Download Clang 10.0
+        run: |
+          mkdir -p $GITHUB_WORKSPACE/kernel_workspace/clang-aosp
+          git clone -q --depth=1 https://github.com/crdroidandroid/android_prebuilts_clang_host_linux-x86_clang-6443078 -b 10.0 $GITHUB_WORKSPACE/kernel_workspace/clang-aosp
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: build-kernel-k7x-ksu
+          max-size: 2G
+
+      - name: Build kernel (in-tree KernelSU, CONFIG_KSU=y)
+        run: |
+          export PATH=$GITHUB_WORKSPACE/kernel_workspace/clang-aosp/bin:$GITHUB_WORKSPACE/kernel_workspace/gcc64/bin:$GITHUB_WORKSPACE/kernel_workspace/gcc32/bin:$PATH
+          export KBUILD_BUILD_HOST=K7x-KSU-Build
+          export KBUILD_BUILD_USER=k7x
+          make -s -j$(nproc --all) O=out ARCH=arm64 mt6853-ss_defconfig
+          # assert KSU is actually enabled in the generated .config
+          grep -q '^CONFIG_KSU=y' out/.config || { echo "FATAL: CONFIG_KSU not set"; exit 1; }
+          make -j$(nproc --all) CC="ccache clang" O=out ARCH=arm64 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            LD=ld.lld
+
+      - name: Verify KernelSU compiled in
+        run: |
+          cd $GITHUB_WORKSPACE
+          echo "=== KSU version line from build log ==="
+          # ksu Makefile prints '-- KernelSU version: 11214' during build
+          grep -rn 'KernelSU version' $GITHUB_WORKSPACE/out 2>/dev/null | head -5 || true
+          echo "=== KSU strings in Image.gz-dtb ==="
+          gzip -dc $GITHUB_WORKSPACE/out/arch/arm64/boot/Image.gz-dtb > image.raw 2>/dev/null || cp $GITHUB_WORKSPACE/out/arch/arm64/boot/Image.gz-dtb image.raw
+          strings image.raw | grep -iE 'kernelsu|/data/adb|ksu' | sort -u | head -30 || { echo "WARN: no KSU strings found"; }
+
+      - name: Build AnyKernel3 flashable zip
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace
+          git clone https://github.com/osm0sis/AnyKernel3
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' AnyKernel3/anykernel.sh
+          sed -i 's!block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;!block=auto;!g' AnyKernel3/anykernel.sh
+          sed -i 's/is_slot_device=0;/is_slot_device=auto;/g' AnyKernel3/anykernel.sh
+          cp $GITHUB_WORKSPACE/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          rm -rf AnyKernel3/.git* AnyKernel3/README.md
+          echo "kernel_calculated:"; grep -i 'kernel' anykernel.sh | head -3
+          cd AnyKernel3 && zip -r9 ../K7x_KernelSU_AnyKernel3.zip .
+
+      - name: Dump key symbols from System.map (for ghostlock offset backfill)
+        run: |
+          cd $GITHUB_WORKSPACE/kernel_workspace
+          echo "=== KEY SYMBOLS ==="
+          grep -wE '_text|_stext|_sdata|init_task|init_cred|init_uts_ns|sig_enforce|selinux_state|selinux_enforcing|security_hook_heads|kmalloc_caches|init_pid_ns|root_task_group|init_mm|sys_call_table|kallsyms_lookup_name|commit_creds|prepare_kernel_cred|init_nsproxy|init_files|init_fs' out/System.map || echo "none found"
+          echo "=== INIT_TASK CRED SANITY (hexdump around init_task+0x7c8 in Image) ==="
+          IT=$(grep -w init_task out/System.map | awk '{print $1}')
+          TX=$(grep -w ' _text' out/System.map | head -1 | awk '{print $1}')
+          echo "init_task=$IT _text=$TX off=$((0x$IT - 0x$TX))"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: K7x-KernelSU
+          path: |
+            kernel_workspace/K7x_KernelSU_AnyKernel3.zip
+            kernel_workspace/out/arch/arm64/boot/Image.gz
+            kernel_workspace/out/arch/arm64/boot/Image.gz-dtb
+            kernel_workspace/out/arch/arm64/boot/Image
+            kernel_workspace/out/System.map
+            kernel_workspace/out/vmlinux
