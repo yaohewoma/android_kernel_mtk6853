@@ -1,4 +1,4 @@
-#
+﻿#
 # Copyright (C) 2015 MediaTek Inc.
 #
 # This program is free software: you can redistribute it and/or modify
@@ -26,6 +26,14 @@ endif
 CONFIG_MTK_PLATFORM_SENSOR := $(subst ",,$(CONFIG_MTK_PLATFORM))
 
 ARCH_MTK_PROJECT := $(subst ",,$(CONFIG_ARCH_MTK_PROJECT))
+# PERM00 (OPPO K7x) device config uses ARCH_MTK_PROJECT=oppo6853, but this
+# tree keeps the same board's sensor drivers under camera_project/k6853v1_64_6360
+# (the sensor list matches the device config 1:1). Redirect lookups there.
+ifeq ($(strip $(ARCH_MTK_PROJECT)),oppo6853)
+IMGSENSOR_PROJECT_DIR := k6853v1_64_6360
+else
+IMGSENSOR_PROJECT_DIR := $(ARCH_MTK_PROJECT)
+endif
 IMGSENSOR_DRIVER_PATH  := $(srctree)/drivers/misc/mediatek/imgsensor/src
 MTK_DRIVER_PATH  := $(srctree)/drivers/misc/mediatek
 COMMON_VERSION := v1_1
@@ -55,14 +63,14 @@ obj-y				+= ../common/$(COMMON_VERSION)/imgsensor_pwr_seq.o
 endif
 
 define FILTER_DRV
-ifeq ($(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(ARCH_MTK_PROJECT)/$(1)),)
+ifeq ($(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(IMGSENSOR_PROJECT_DIR)/$(1)),)
 ifeq ($(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/$(1)),)
 common_drv += ../common/$(COMMON_VERSION)/$(1)/
 else
 platform_drv += $(1)/
 endif
 else
-project_drv += ./camera_project/$(ARCH_MTK_PROJECT)/$(1)/
+project_drv += ./camera_project/$(IMGSENSOR_PROJECT_DIR)/$(1)/
 endif
 endef
 
@@ -79,7 +87,7 @@ $(info imgsensor drv by platform $(project_drv))
 
 obj-y				+= $(platform_drv)
 
-ifeq (,$(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(ARCH_MTK_PROJECT)/camera_hw))
+ifeq (,$(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(IMGSENSOR_PROJECT_DIR)/camera_hw))
 ifeq (,$(wildcard $(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_hw_$(MTK_DERIVED_PLATFORM)))
 subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_hw
 obj-y				+= camera_hw/
@@ -89,11 +97,11 @@ subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/ca
 subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_hw
 endif
 ifneq ($(project_drv),)
-obj-y				+= camera_project/$(ARCH_MTK_PROJECT)/
+obj-y				+= camera_project/$(IMGSENSOR_PROJECT_DIR)/
 endif
 else
-obj-y				+= camera_project/$(ARCH_MTK_PROJECT)/
-subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(ARCH_MTK_PROJECT)/camera_hw
+obj-y				+= camera_project/$(IMGSENSOR_PROJECT_DIR)/
+subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_project/$(IMGSENSOR_PROJECT_DIR)/camera_hw
 subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_hw_$(MTK_DERIVED_PLATFORM)
 subdir-ccflags-y		+= -I$(IMGSENSOR_DRIVER_PATH)/$(CONFIG_MTK_PLATFORM_SENSOR)/camera_hw
 endif
