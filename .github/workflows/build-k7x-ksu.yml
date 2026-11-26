@@ -27,14 +27,16 @@ jobs:
           sudo apt-get update
           sudo -E apt-get -y -qq install git make bc bison ccache openssl dos2unix zip kmod cpio flex libelf-dev curl libssl-dev libtfm-dev wget device-tree-compiler ca-certificates python3 binutils binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi
 
-      - name: Download GCC (AOSP 4.9)
+      - name: Download GCC (AOSP 4.9, LineageOS GitHub mirrors)
         run: |
           mkdir -p $GITHUB_WORKSPACE/kernel_workspace/gcc64 $GITHUB_WORKSPACE/kernel_workspace/gcc32
-          cd $GITHUB_WORKSPACE/kernel_workspace
-          wget -O gcc-aarch64.tar.gz https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz
-          tar -C gcc64/ -zxvf gcc-aarch64.tar.gz
-          wget -O gcc-arm.tar.gz https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9/+archive/refs/tags/android-12.1.0_r27.tar.gz
-          tar -C gcc32/ -zxvf gcc-arm.tar.gz
+          for i in 1 2 3; do
+            git clone -q --depth=1 -b lineage-18.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_aarch64_aarch64-linux-android-4.9 $GITHUB_WORKSPACE/kernel_workspace/gcc64 && break || { echo "retry $i"; rm -rf $GITHUB_WORKSPACE/kernel_workspace/gcc64; sleep 10; }
+          done
+          for i in 1 2 3; do
+            git clone -q --depth=1 -b lineage-18.1 https://github.com/LineageOS/android_prebuilts_gcc_linux-x86_arm_arm-linux-androideabi-4.9 $GITHUB_WORKSPACE/kernel_workspace/gcc32 && break || { echo "retry $i"; rm -rf $GITHUB_WORKSPACE/kernel_workspace/gcc32; sleep 10; }
+          done
+          ls $GITHUB_WORKSPACE/kernel_workspace/gcc64/bin | head -3
 
       - name: Download Clang 10.0
         run: |
