@@ -47,12 +47,20 @@ jobs:
           export PATH=$GITHUB_WORKSPACE/kernel_workspace/clang-aosp/bin:$GITHUB_WORKSPACE/kernel_workspace/gcc64/bin:$GITHUB_WORKSPACE/kernel_workspace/gcc32/bin:$PATH
           export KBUILD_BUILD_HOST=K7x-KSU-Build
           export KBUILD_BUILD_USER=k7x
-          make -s -j$(nproc --all) O=out ARCH=arm64 mt6853-ss_defconfig
+          # 用真机提取的 config（IKCFG 内嵌段），保证 System.map/结构布局与设备内核一致
+          make -s -j$(nproc --all) O=out ARCH=arm64 k7x_device_defconfig
+          # 设备真机没有 KSU（树内 KSU default y 会污染布局），必须显式关掉
+          ./scripts/config --file out/.config -d KSU
+          ./scripts/config --file out/.config -d KSU_DEBUG 2>/dev/null || true
           ./scripts/config --file out/.config -e DEBUG_INFO
-          # 4.14 老内核：关掉会剔除 debug info 的选项
-          ./scripts/config --file out/.config -d DEBUG_INFO_NONE 2>/dev/null || true
           make -s -j$(nproc --all) O=out ARCH=arm64 olddefconfig
-          grep -E 'CONFIG_DEBUG_INFO|CONFIG_KSU=' out/.config
+          grep -E 'CONFIG_DEBUG_INFO|CONFIG_KSU|CONFIG_KALLSYMS_ALL|CONFIG_MODULES=|CONFIG_MODULE_SIG_FORCE' out/.config
+          # 与设备 config 全量对比：只剩 DEBUG_INFO 差异才算对齐
+          grep -c '^CONFIG' out/.config
+          diff <(grep -E '^(CONFIG_[A-Z0-9_]+)=|^\# CONFIG_' out/.config | grep -v DEBUG_INFO | sort) \
+               <(grep -E '^(CONFIG_[A-Z0-9_]+)=|^\# CONFIG_' arch/arm64/configs/k7x_device_defconfig | grep -v DEBUG_INFO | sort) > config_diff.txt || true
+          echo "config diff lines (vs device, excluding DEBUG_INFO): $(wc -l < config_diff.txt)"
+          head -30 config_diff.txt
           make -j$(nproc --all) O=out ARCH=arm64 \
             CC=clang \
             CLANG_TRIPLE=aarch64-linux-gnu- \
